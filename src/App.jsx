@@ -7,7 +7,12 @@ import { HomeView } from './components/HomeView.jsx'
 import { PharmacyMap } from './components/PharmacyMap.jsx'
 import { SettingsView } from './components/SettingsView.jsx'
 import { useGeolocation } from './hooks/useGeolocation.js'
-import { clearOverpassCache, fetchNearbyPharmacies } from './utils/overpass.js'
+import {
+  clearOverpassCache,
+  fetchNearbyPlaces,
+  fetchPlacesByRegion,
+  searchRegions,
+} from './utils/overpass.js'
 import {
   clearConsentedLocation,
   loadConsentedLocation,
@@ -29,12 +34,22 @@ export default function App() {
   const [location, setLocation] = useState(() => loadConsentedLocation(loadSettings().locationConsent))
   const [radiusKm, setRadiusKm] = useState(() => loadSettings().defaultRadiusKm)
 
+  const [searchMode, setSearchMode] = useState('nearby') // 'nearby' | 'region'
+  const [facilityType, setFacilityType] = useState('pharmacy') // 'pharmacy' | 'hospital' | 'all'
+
+  const [regionQuery, setRegionQuery] = useState('')
+  const [regionMatches, setRegionMatches] = useState([])
+  const [selectedRegion, setSelectedRegion] = useState(null)
+  const [searchingRegion, setSearchingRegion] = useState(false)
+  const [regionSearchError, setRegionSearchError] = useState(null)
+
   const [activeTab, setActiveTab] = useState('home')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterOpenNow, setFilterOpenNow] = useState(false)
   const [filter247, setFilter247] = useState(false)
 
   const [pharmacies, setPharmacies] = useState([])
+  const [resultsCapped, setResultsCapped] = useState(false)
   const [loadingPharmacies, setLoadingPharmacies] = useState(false)
   const [apiError, setApiError] = useState(null)
   const [fromCache, setFromCache] = useState(false)
@@ -66,11 +81,11 @@ export default function App() {
 
   const { locating, geoError, clearGeoError, requestLocation } = useGeolocation()
   const initialAutoLocatedRef = useRef(false)
+  const regionSearchAbortRef = useRef(null)
 
   const resolvedTheme =
     settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme
 
-  // Sync dark mode class on <html>
   useEffect(() => {
     const root = document.documentElement
     if (resolvedTheme === 'dark') {
@@ -80,7 +95,6 @@ export default function App() {
     }
   }, [resolvedTheme])
 
-  // Watch OS color scheme changes when theme === 'system'
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
     if (!media) return
@@ -89,7 +103,6 @@ export default function App() {
     return () => media.removeEventListener('change', handleChange)
   }, [])
 
-  // PWA install prompt listener
   useEffect(() => {
     const onBeforeInstallPrompt = (e) => {
       e.preventDefault()
@@ -138,9 +151,11 @@ export default function App() {
     }
   }, [location, handleRequestGps])
 
-  // Fetch pharmacies from Overpass API whenever location or radius changes
+  // Fetch places from Overpass API (either Nearby GPS radius OR State/City region)
   useEffect(() => {
-    if (!location) {
+    const shouldLoadRegion = searchMode === 'region' && Boolean(selectedRegion)
+    const shouldLoadNearby = searchMode === 'nearby' && Boolean(location)
+    if (!shouldLoadRegion && !shouldLoadNearby) {
       return
     }
 
@@ -153,19 +168,35 @@ export default function App() {
       setLoadingPharmacies(true)
       setApiError(null)
       try {
-        const result = await fetchNearbyPharmacies({
-          lat: location.lat,
-          lng: location.lng,
-          radiusKm,
-          forceRefresh: forceNextRefresh,
-          signal: controller.signal,
-        })
-        if (!active) return
-        setPharmacies(result.pharmacies)
-        setFromCache(result.fromCache)
+        if (shouldLoadRegion) {
+          const result = await fetchPlacesByRegion({
+            region: selectedRegion,
+            categoryMode: facilityType,
+            userLocation: location,
+            forceRefresh: forceNextRefresh,
+            signal: controller.signal,
+          })
+          if (!active) return
+          setPharmacies(result.places)
+          setResultsCapped(Boolean(result.capped))
+          setFromCache(result.fromCache)
+        } else {
+          const result = await fetchNearbyPlaces({
+            lat: location.lat,
+            lng: location.lng,
+            radiusKm,
+            categoryMode: facilityType,
+            forceRefresh: forceNextRefresh,
+            signal: controller.signal,
+          })
+          if (!active) return
+          setPharmacies(result.places)
+          setResultsCapped(false)
+          setFromCache(result.fromCache)
+        }
       } catch (err) {
         if (!active || err?.name === 'AbortError') return
-        setApiError(err?.message || 'Unable to load nearby pharmacies from Overpass API.')
+        setApiError(err?.message || 'Unable to load places from Overpass API.')
       } finally {
         if (active) {
           setLoadingPharmacies(false)
@@ -180,10 +211,67 @@ export default function App() {
       active = false
       controller.abort()
     }
-  }, [location, radiusKm, fetchNonce, forceNextRefresh])
+  }, [searchMode, selectedRegion, location, radiusKm, facilityType, fetchNonce, forceNextRefresh])
 
-  const activePharmacies = location ? pharmacies : []
-  const activeApiError = location ? apiError : null
+  const hasActiveScope = searchMode === 'region' ? Boolean(selectedRegion) : Boolean(location)
+  const activePharmacies = hasActiveScope ? pharmacies : []
+  const activeApiError = hasActiveScope ? apiError : null
+
+  const handleChangeSearchMode = useCallback(
+    (nextMode) => {
+      setSearchMode(nextMode)
+      setSelectedPharmacyId(null)
+      if (nextMode === 'region' && facilityType === 'pharmacy') {
+        setFacilityType('all')
+      }
+    },
+    [facilityType],
+  )
+
+  const handleSearchRegion = useCallback(
+    async (rawQuery) => {
+      const q = (rawQuery || '').trim()
+      if (q.length < 2) return
+
+      if (regionSearchAbortRef.current) {
+        regionSearchAbortRef.current.abort()
+      }
+      const controller = new AbortController()
+      regionSearchAbortRef.current = controller
+
+      setSearchingRegion(true)
+      setRegionSearchError(null)
+      try {
+        const matches = await searchRegions(q, { signal: controller.signal })
+        setRegionMatches(matches)
+        if (matches.length === 0) {
+          setRegionSearchError(`No matching state, district, or city found for "${q}".`)
+          return
+        }
+        const preferred =
+          matches.find((m) => ['state', 'province', 'region', 'administrative'].includes(m.addressType)) ||
+          matches[0]
+        setSelectedRegion(preferred)
+        setSelectedPharmacyId(null)
+        showToast(`Loaded ${preferred.shortName}`)
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setRegionSearchError(err?.message || 'Could not search for that state or city.')
+      } finally {
+        setSearchingRegion(false)
+      }
+    },
+    [showToast],
+  )
+
+  const handleSelectRegion = useCallback(
+    (region) => {
+      setSelectedRegion(region)
+      setSelectedPharmacyId(null)
+      showToast(`Switched to ${region.shortName}`)
+    },
+    [showToast],
+  )
 
   const handleUpdateSettings = useCallback(
     (patch) => {
@@ -223,6 +311,7 @@ export default function App() {
               website: pharmacy.website,
               category: pharmacy.category,
               dispensing: pharmacy.dispensing,
+              emergency: pharmacy.emergency,
             },
             ...favorites,
           ]
@@ -255,6 +344,7 @@ export default function App() {
   }, [])
 
   const handleOpenManualPicker = useCallback(() => {
+    setSearchMode('nearby')
     setSelectedPharmacyId(null)
     setIsPickingLocation(true)
     setActiveTab('map')
@@ -263,6 +353,7 @@ export default function App() {
   const handlePickManualLocation = useCallback(
     ({ lat, lng }) => {
       clearGeoError()
+      setSearchMode('nearby')
       setIsPickingLocation(false)
       setSelectedPharmacyId(null)
       applyLocation({ lat, lng, source: 'manual' })
@@ -316,11 +407,24 @@ export default function App() {
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-24 md:pb-10">
         {activeTab === 'home' && (
           <HomeView
+            searchMode={searchMode}
+            onChangeSearchMode={handleChangeSearchMode}
+            facilityType={facilityType}
+            onChangeFacilityType={setFacilityType}
             location={location}
             locating={locating}
             geoError={geoError}
             radiusKm={radiusKm}
             onChangeRadius={setRadiusKm}
+            selectedRegion={selectedRegion}
+            regionQuery={regionQuery}
+            onChangeRegionQuery={setRegionQuery}
+            regionMatches={regionMatches}
+            searchingRegion={searchingRegion}
+            regionSearchError={regionSearchError}
+            onSearchRegion={handleSearchRegion}
+            onSelectRegion={handleSelectRegion}
+            resultsCapped={resultsCapped}
             searchQuery={searchQuery}
             onChangeSearchQuery={setSearchQuery}
             filterOpenNow={filterOpenNow}
@@ -344,21 +448,10 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'compass' && (
-          <CompassView
-            location={location}
-            locating={locating}
-            radiusKm={radiusKm}
-            pharmacies={activePharmacies}
-            selectedTargetId={compassTargetId}
-            onSelectTargetId={setCompassTargetId}
-            onRequestGps={handleRequestGps}
-            onPickOnMap={handleOpenManualPicker}
-          />
-        )}
-
         {activeTab === 'map' && (
           <PharmacyMap
+            searchMode={searchMode}
+            selectedRegion={selectedRegion}
             location={location}
             radiusKm={radiusKm}
             onChangeRadius={setRadiusKm}
@@ -374,6 +467,19 @@ export default function App() {
             loading={loadingPharmacies}
             isFavorite={isFavorite}
             onToggleFavorite={handleToggleFavorite}
+          />
+        )}
+
+        {activeTab === 'compass' && (
+          <CompassView
+            location={location}
+            locating={locating}
+            radiusKm={radiusKm}
+            pharmacies={activePharmacies}
+            selectedTargetId={compassTargetId}
+            onSelectTargetId={setCompassTargetId}
+            onRequestGps={handleRequestGps}
+            onPickOnMap={handleOpenManualPicker}
           />
         )}
 
@@ -404,7 +510,7 @@ export default function App() {
       </main>
 
       <footer className="hidden border-t border-slate-200/80 bg-white/80 py-4 text-center text-xs text-slate-500 md:block dark:border-slate-800 dark:bg-[#09172e]/80 dark:text-slate-400">
-        MediNear · Map &amp; pharmacy data &copy;{' '}
+        MediNear · Map &amp; medical POI data &copy;{' '}
         <a
           href="https://www.openstreetmap.org/copyright"
           target="_blank"
@@ -413,7 +519,7 @@ export default function App() {
         >
           OpenStreetMap contributors
         </a>{' '}
-        via Overpass API · Straight-line distances are approximate.
+        via Overpass API &amp; Nominatim · Straight-line distances are approximate.
       </footer>
 
       {toastMessage && (

@@ -1,4 +1,5 @@
 import {
+  Building2,
   Clock,
   Compass,
   ExternalLink,
@@ -25,6 +26,7 @@ export function PharmacyCard({
   const hoursInfo = evaluateOpeningHours(pharmacy.openingHours, now)
   const directionsUrl = getGoogleMapsDirectionsUrl(pharmacy.lat, pharmacy.lng)
   const hasDistance = typeof pharmacy.distanceKm === 'number' && !Number.isNaN(pharmacy.distanceKm)
+  const isHospital = pharmacy.category === 'Hospital' || pharmacy.category === 'Clinic'
 
   const statusStyles =
     hoursInfo.status === 'open'
@@ -53,9 +55,22 @@ export function PharmacyCard({
                 </span>
               )}
 
-              <span className="inline-flex items-center rounded-full bg-[#0b1b34]/8 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#0b1b34] uppercase dark:bg-slate-700/60 dark:text-slate-200">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase ${
+                  isHospital
+                    ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                    : 'bg-[#0b1b34]/8 text-[#0b1b34] dark:bg-slate-700/60 dark:text-slate-200'
+                }`}
+              >
+                {isHospital && <Building2 className="h-3 w-3" />}
                 {pharmacy.category || 'Pharmacy'}
               </span>
+
+              {pharmacy.emergency === 'yes' && (
+                <span className="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                  Emergency
+                </span>
+              )}
 
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusStyles}`}

@@ -8,7 +8,11 @@ import {
   haversineDistanceKm,
 } from '../src/utils/distance.js'
 import { evaluateOpeningHours } from '../src/utils/openingHours.js'
-import { normalizeOsmElement, processOverpassElements } from '../src/utils/overpass.js'
+import {
+  buildOverpassAreaId,
+  normalizeOsmElement,
+  processOverpassElements,
+} from '../src/utils/overpass.js'
 
 test('haversineDistanceKm computes accurate straight-line distance', () => {
   // Approx 1 degree of latitude is ~111.19 km
@@ -148,4 +152,10 @@ test('calculateBearingDegrees and getCardinalDirection compute compass headings'
   const west = calculateBearingDegrees(0, 1, 0, 0)
   assert.ok(Math.abs(west - 270) < 0.5)
   assert.equal(getCardinalDirection(west).short, 'W')
+})
+
+test('buildOverpassAreaId maps OSM relation and way IDs accurately', () => {
+  assert.equal(buildOverpassAreaId('relation', 1953590), 3601953590)
+  assert.equal(buildOverpassAreaId('way', 12345), 2400012345)
+  assert.equal(buildOverpassAreaId('node', 999), null)
 })

@@ -93,15 +93,21 @@ export function CompassView({
     if (!location) return []
     const map = new Map()
 
-    if (categoryFilter === 'pharmacy' || categoryFilter === 'all') {
-      for (const item of pharmacies) {
+    const matchesCategory = (item) => {
+      if (categoryFilter === 'all') return true
+      const isHospital = item.category === 'Hospital' || item.category === 'Clinic'
+      return categoryFilter === 'hospital' ? isHospital : !isHospital
+    }
+
+    for (const item of pharmacies) {
+      if (matchesCategory(item) && !map.has(item.id)) {
         map.set(item.id, item)
       }
     }
 
     if (categoryFilter === 'hospital' || categoryFilter === 'all') {
       for (const item of hospitals) {
-        if (!map.has(item.id)) {
+        if (matchesCategory(item) && !map.has(item.id)) {
           map.set(item.id, item)
         }
       }

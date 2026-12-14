@@ -2,19 +2,23 @@ import { haversineDistanceKm } from './distance.js'
 
 export const RADIUS_OPTIONS_KM = [1, 3, 5, 10]
 export const DEFAULT_RADIUS_KM = 5
+export const REGION_RESULT_LIMIT = 250
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.osm.ch/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ]
 
+const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search'
+
 const CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes brief cache for fair-use
+const REGION_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000
 const CACHE_MATCH_DISTANCE_KM = 0.15 // Reuse cache if user moved <= 150m
-const REQUEST_TIMEOUT_MS = 22000
+const REQUEST_TIMEOUT_MS = 32000
 
 const queryCache = new Map()
+const regionSearchCache = new Map()
 const inFlightRequests = new Map()
 
 function buildAddress(tags = {}) {
@@ -24,10 +28,14 @@ function buildAddress(tags = {}) {
 
   const streetLine = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ').trim()
   const locality = tags['addr:suburb'] || tags['addr:neighbourhood'] || tags['addr:quarter']
-  const city = tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || tags['addr:municipality']
+  const city =
+    tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || tags['addr:municipality']
+  const state = tags['addr:state']
   const postcode = tags['addr:postcode']
 
-  const parts = [streetLine, locality, city, postcode].filter((part) => Boolean(part && String(part).trim()))
+  const parts = [streetLine, locality, city, state, postcode].filter((part) =>
+    Boolean(part && String(part).trim()),
+  )
   return parts.length > 0 ? parts.join(', ') : null
 }
 
@@ -37,6 +45,14 @@ function resolveCategory(tags = {}) {
   if (tags.amenity === 'pharmacy') return 'Pharmacy'
   if (tags.shop === 'chemist') return 'Chemist'
   return 'Pharmacy'
+}
+
+export function buildOverpassAreaId(osmType, osmId) {
+  const numericId = Number(osmId)
+  if (!Number.isFinite(numericId) || numericId <= 0) return null
+  if (osmType === 'relation') return 3600000000 + numericId
+  if (osmType === 'way') return 2400000000 + numericId
+  return null
 }
 
 export function normalizeOsmElement(el, centerLat, centerLng) {
@@ -67,7 +83,10 @@ export function normalizeOsmElement(el, centerLat, centerLng) {
   const website = tags.website || tags['contact:website'] || null
   const category = resolveCategory(tags)
 
-  const distanceKm = haversineDistanceKm(centerLat, centerLng, lat, lng)
+  const distanceKm =
+    typeof centerLat === 'number' && typeof centerLng === 'number'
+      ? haversineDistanceKm(centerLat, centerLng, lat, lng)
+      : null
 
   return {
     id: `${el.type}:${el.id}`,
@@ -81,45 +100,101 @@ export function normalizeOsmElement(el, centerLat, centerLng) {
     openingHours,
     website,
     category,
+    city: tags['addr:city'] || tags['addr:town'] || tags['addr:district'] || null,
+    state: tags['addr:state'] || null,
     operator: tags.operator || null,
     dispensing: tags.dispensing || null,
     wheelchair: tags.wheelchair || null,
+    emergency: tags.emergency || null,
     distanceKm,
   }
 }
 
-export function processOverpassElements(elements, centerLat, centerLng, radiusKm) {
+export function processOverpassElements(elements, centerLat, centerLng, maxRadiusKm = null) {
   const deduped = new Map()
 
   for (const el of elements) {
     const normalized = normalizeOsmElement(el, centerLat, centerLng)
     if (!normalized) continue
-    if (normalized.distanceKm > radiusKm) continue
+    if (
+      typeof maxRadiusKm === 'number' &&
+      typeof normalized.distanceKm === 'number' &&
+      normalized.distanceKm > maxRadiusKm
+    ) {
+      continue
+    }
     if (!deduped.has(normalized.id)) {
       deduped.set(normalized.id, normalized)
     }
   }
 
-  return Array.from(deduped.values()).sort((a, b) => a.distanceKm - b.distanceKm)
+  return Array.from(deduped.values()).sort((a, b) => {
+    if (typeof a.distanceKm === 'number' && typeof b.distanceKm === 'number') {
+      return a.distanceKm - b.distanceKm
+    }
+    return (a.name || 'zzz').localeCompare(b.name || 'zzz')
+  })
+}
+
+function buildTagClauses(filterExpr, categoryMode = 'pharmacy', compact = false) {
+  const pharmacyClauses = compact
+    ? [`  nwr["amenity"="pharmacy"]${filterExpr};`]
+    : [
+        `  nwr["amenity"="pharmacy"]${filterExpr};`,
+        `  nwr["shop"="chemist"]${filterExpr};`,
+      ]
+  const hospitalClauses = compact
+    ? [`  nwr["amenity"="hospital"]${filterExpr};`]
+    : [
+        `  nwr["amenity"="hospital"]${filterExpr};`,
+        `  nwr["healthcare"="hospital"]${filterExpr};`,
+        `  nwr["amenity"="clinic"]${filterExpr};`,
+      ]
+
+  if (categoryMode === 'hospital') return hospitalClauses.join('\n')
+  if (categoryMode === 'all') return [...pharmacyClauses, ...hospitalClauses].join('\n')
+  return pharmacyClauses.join('\n')
 }
 
 function buildOverpassQuery(lat, lng, radiusMeters, categoryMode = 'pharmacy') {
-  if (categoryMode === 'hospital') {
-    return `[out:json][timeout:25];
-(
-  nwr["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
-  nwr["healthcare"="hospital"](around:${radiusMeters},${lat},${lng});
-  nwr["amenity"="clinic"](around:${radiusMeters},${lat},${lng});
-);
-out center tags;`
-  }
-
+  const clauses = buildTagClauses(`(around:${radiusMeters},${lat},${lng})`, categoryMode)
   return `[out:json][timeout:25];
 (
-  nwr["amenity"="pharmacy"](around:${radiusMeters},${lat},${lng});
-  nwr["shop"="chemist"](around:${radiusMeters},${lat},${lng});
+${clauses}
 );
 out center tags;`
+}
+
+function buildOverpassRegionQuery(region, categoryMode = 'all') {
+  if (Array.isArray(region.boundingbox) && region.boundingbox.length === 4) {
+    const [south, north, west, east] = region.boundingbox
+    const isLargeRegion = Math.abs(north - south) > 1.2 || Math.abs(east - west) > 1.2
+    const bboxExpr = `(${south},${west},${north},${east})`
+    const clauses = buildTagClauses(bboxExpr, categoryMode, isLargeRegion)
+    return `[out:json][timeout:25];
+(
+${clauses}
+);
+out center tags ${REGION_RESULT_LIMIT};`
+  }
+
+  const areaId = buildOverpassAreaId(region.osmType, region.osmId)
+  if (areaId) {
+    const clauses = buildTagClauses('(area.searchArea)', categoryMode, true)
+    return `[out:json][timeout:25];
+area(${areaId})->.searchArea;
+(
+${clauses}
+);
+out center tags ${REGION_RESULT_LIMIT};`
+  }
+
+  const clauses = buildTagClauses(`(around:25000,${region.lat},${region.lng})`, categoryMode)
+  return `[out:json][timeout:25];
+(
+${clauses}
+);
+out center tags ${REGION_RESULT_LIMIT};`
 }
 
 function findReusableCacheEntry(lat, lng, radiusKm, categoryMode) {
@@ -129,7 +204,7 @@ function findReusableCacheEntry(lat, lng, radiusKm, categoryMode) {
       queryCache.delete(key)
       continue
     }
-    if (entry.categoryMode !== categoryMode) continue
+    if (entry.kind !== 'radius' || entry.categoryMode !== categoryMode) continue
     const dist = haversineDistanceKm(lat, lng, entry.lat, entry.lng)
     if (dist <= CACHE_MATCH_DISTANCE_KM && entry.maxRadiusKm >= radiusKm) {
       return entry
@@ -170,7 +245,7 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     }
 
     if (response.status === 504 || response.status === 408) {
-      const err = new Error('Overpass API request timed out. Try a smaller radius or retry shortly.')
+      const err = new Error('Overpass API request timed out. Try a smaller area or retry shortly.')
       err.code = 'TIMEOUT'
       throw err
     }
@@ -203,7 +278,7 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     return data.elements
   } catch (error) {
     if (error?.name === 'AbortError' && timedOut) {
-      const timeoutErr = new Error('Overpass API request timed out after 22 seconds.')
+      const timeoutErr = new Error('Overpass API request timed out after 24 seconds.')
       timeoutErr.code = 'TIMEOUT'
       throw timeoutErr
     }
@@ -216,8 +291,77 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
   }
 }
 
+async function runOverpassWithFallback(query, signal) {
+  let lastError = null
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    try {
+      return await fetchFromOverpassEndpoint(endpoint, query, signal)
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw err
+      }
+      lastError = err
+    }
+  }
+  throw lastError || new Error('Unable to reach Overpass API.')
+}
+
 export function clearOverpassCache() {
   queryCache.clear()
+  regionSearchCache.clear()
+}
+
+export async function searchRegions(rawQuery, { signal } = {}) {
+  const q = (rawQuery || '').trim()
+  if (q.length < 2) return []
+
+  const cacheKey = q.toLowerCase()
+  const cached = regionSearchCache.get(cacheKey)
+  if (cached && Date.now() - cached.timestamp < REGION_SEARCH_CACHE_TTL_MS) {
+    return cached.results
+  }
+
+  const url = `${NOMINATIM_SEARCH_URL}?q=${encodeURIComponent(q)}&format=jsonv2&addressdetails=1&limit=6`
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+    },
+    signal,
+  })
+
+  if (response.status === 429) {
+    throw new Error('Place search rate limit reached. Please wait a moment and try again.')
+  }
+  if (!response.ok) {
+    throw new Error(`Place search failed with HTTP ${response.status}.`)
+  }
+
+  const items = await response.json()
+  if (!Array.isArray(items)) return []
+
+  const results = items
+    .filter((item) => item?.lat && item?.lon)
+    .map((item) => ({
+      key: `${item.osm_type}:${item.osm_id}`,
+      osmType: item.osm_type,
+      osmId: Number(item.osm_id),
+      lat: Number(item.lat),
+      lng: Number(item.lon),
+      displayName: item.display_name,
+      shortName: item.name || item.display_name.split(',')[0],
+      addressType: item.addresstype || item.type || 'place',
+      boundingbox: Array.isArray(item.boundingbox)
+        ? item.boundingbox.map((v) => Number(v))
+        : null,
+    }))
+
+  regionSearchCache.set(cacheKey, {
+    timestamp: Date.now(),
+    results,
+  })
+
+  return results
 }
 
 export async function fetchNearbyPlaces({
@@ -239,7 +383,7 @@ export async function fetchNearbyPlaces({
     }
   }
 
-  const requestKey = `${lat.toFixed(4)},${lng.toFixed(4)}:${categoryMode}:${radiusKm}`
+  const requestKey = `radius:${lat.toFixed(4)},${lng.toFixed(4)}:${categoryMode}:${radiusKm}`
   if (!forceRefresh && inFlightRequests.has(requestKey)) {
     const elements = await inFlightRequests.get(requestKey)
     return {
@@ -251,29 +395,15 @@ export async function fetchNearbyPlaces({
 
   const radiusMeters = Math.round(radiusKm * 1000)
   const query = buildOverpassQuery(lat, lng, radiusMeters, categoryMode)
-
-  const fetchPromise = (async () => {
-    let lastError = null
-    for (const endpoint of OVERPASS_ENDPOINTS) {
-      try {
-        return await fetchFromOverpassEndpoint(endpoint, query, signal)
-      } catch (err) {
-        if (err?.name === 'AbortError') {
-          throw err
-        }
-        lastError = err
-      }
-    }
-    throw lastError || new Error('Unable to reach Overpass API.')
-  })()
-
+  const fetchPromise = runOverpassWithFallback(query, signal)
   inFlightRequests.set(requestKey, fetchPromise)
 
   try {
     const elements = await fetchPromise
     const now = Date.now()
-    const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}:${categoryMode}:${radiusKm}`
+    const cacheKey = `radius:${lat.toFixed(3)},${lng.toFixed(3)}:${categoryMode}:${radiusKm}`
     queryCache.set(cacheKey, {
+      kind: 'radius',
       lat,
       lng,
       categoryMode,
@@ -289,6 +419,64 @@ export async function fetchNearbyPlaces({
     }
   } finally {
     inFlightRequests.delete(requestKey)
+  }
+}
+
+export async function fetchPlacesByRegion({
+  region,
+  categoryMode = 'all',
+  userLocation = null,
+  forceRefresh = false,
+  signal,
+}) {
+  const refLat = userLocation ? userLocation.lat : region.lat
+  const refLng = userLocation ? userLocation.lng : region.lng
+  const cacheKey = `region:${region.osmType}:${region.osmId}:${categoryMode}`
+
+  if (!forceRefresh) {
+    const cached = queryCache.get(cacheKey)
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return {
+        places: processOverpassElements(cached.elements, refLat, refLng, null),
+        fromCache: true,
+        fetchedAt: cached.timestamp,
+        capped: cached.elements.length >= REGION_RESULT_LIMIT,
+      }
+    }
+  }
+
+  if (!forceRefresh && inFlightRequests.has(cacheKey)) {
+    const elements = await inFlightRequests.get(cacheKey)
+    return {
+      places: processOverpassElements(elements, refLat, refLng, null),
+      fromCache: false,
+      fetchedAt: Date.now(),
+      capped: elements.length >= REGION_RESULT_LIMIT,
+    }
+  }
+
+  const query = buildOverpassRegionQuery(region, categoryMode)
+  const fetchPromise = runOverpassWithFallback(query, signal)
+  inFlightRequests.set(cacheKey, fetchPromise)
+
+  try {
+    const elements = await fetchPromise
+    const now = Date.now()
+    queryCache.set(cacheKey, {
+      kind: 'region',
+      categoryMode,
+      elements,
+      timestamp: now,
+    })
+
+    return {
+      places: processOverpassElements(elements, refLat, refLng, null),
+      fromCache: false,
+      fetchedAt: now,
+      capped: elements.length >= REGION_RESULT_LIMIT,
+    }
+  } finally {
+    inFlightRequests.delete(cacheKey)
   }
 }
 

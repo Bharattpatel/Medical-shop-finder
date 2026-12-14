@@ -57,18 +57,22 @@ const manualCenterIcon = L.divIcon({
   iconAnchor: [15, 15],
 })
 
-function createPharmacyIcon(isSelected) {
+function createPlaceIcon(isSelected, isHospital) {
   const size = isSelected ? 38 : 30
-  const bg = isSelected ? '#0b1b34' : '#059669'
-  const border = isSelected ? '#34d399' : '#ffffff'
-  const crossColor = isSelected ? '#34d399' : '#ffffff'
+  const bg = isSelected ? '#0b1b34' : isHospital ? '#0284c7' : '#059669'
+  const border = isSelected ? (isHospital ? '#38bdf8' : '#34d399') : '#ffffff'
+  const symbolColor = isSelected ? (isHospital ? '#38bdf8' : '#34d399') : '#ffffff'
+
+  const glyph = isHospital
+    ? `<text x="12" y="16.5" text-anchor="middle" fill="${symbolColor}" font-size="14" font-weight="800" font-family="system-ui,sans-serif">H</text>`
+    : `<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6V4z" fill="${symbolColor}" />`
 
   return L.divIcon({
     className: 'medinear-div-icon',
     html: `
       <div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};border:2.5px solid ${border};box-shadow:0 4px 12px rgba(11,27,52,0.3);display:flex;align-items:center;justify-content:center;transition:transform 0.15s ease;">
-        <svg width="${Math.round(size * 0.52)}" height="${Math.round(size * 0.52)}" viewBox="0 0 24 24" fill="none">
-          <path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6V4z" fill="${crossColor}" />
+        <svg width="${Math.round(size * 0.56)}" height="${Math.round(size * 0.56)}" viewBox="0 0 24 24" fill="none">
+          ${glyph}
         </svg>
       </div>
     `,
@@ -78,7 +82,14 @@ function createPharmacyIcon(isSelected) {
   })
 }
 
-function MapViewportController({ location, radiusKm, selectedPharmacy, recenterNonce }) {
+function MapViewportController({
+  searchMode,
+  selectedRegion,
+  location,
+  radiusKm,
+  selectedPharmacy,
+  recenterNonce,
+}) {
   const map = useMap()
 
   useEffect(() => {
@@ -97,11 +108,27 @@ function MapViewportController({ location, radiusKm, selectedPharmacy, recenterN
   }, [map, selectedPharmacy])
 
   useEffect(() => {
-    if (!location || selectedPharmacy) return
+    if (selectedPharmacy) return
+    if (searchMode === 'region' && selectedRegion) {
+      if (selectedRegion.boundingbox && selectedRegion.boundingbox.length === 4) {
+        const [south, north, west, east] = selectedRegion.boundingbox
+        map.fitBounds(
+          [
+            [south, west],
+            [north, east],
+          ],
+          { padding: [24, 24], maxZoom: 13 },
+        )
+      } else {
+        map.flyTo([selectedRegion.lat, selectedRegion.lng], 8, { duration: 0.6 })
+      }
+      return
+    }
+    if (!location) return
     map.flyTo([location.lat, location.lng], zoomForRadius(radiusKm), {
       duration: 0.6,
     })
-  }, [map, location, radiusKm, recenterNonce, selectedPharmacy])
+  }, [map, searchMode, selectedRegion, location, radiusKm, recenterNonce, selectedPharmacy])
 
   return null
 }
@@ -120,6 +147,8 @@ function MapClickHandler({ isPickingLocation, onPickLocation }) {
 }
 
 export function PharmacyMap({
+  searchMode = 'nearby',
+  selectedRegion = null,
   location,
   radiusKm,
   onChangeRadius,
@@ -143,11 +172,19 @@ export function PharmacyMap({
     [pharmacies, selectedPharmacyId],
   )
 
-  const defaultPharmacyIcon = useMemo(() => createPharmacyIcon(false), [])
-  const activePharmacyIcon = useMemo(() => createPharmacyIcon(true), [])
+  const pharmacyIcon = useMemo(() => createPlaceIcon(false, false), [])
+  const selectedPharmacyIcon = useMemo(() => createPlaceIcon(true, false), [])
+  const hospitalIcon = useMemo(() => createPlaceIcon(false, true), [])
+  const selectedHospitalIcon = useMemo(() => createPlaceIcon(true, true), [])
 
-  const initialCenter = location ? [location.lat, location.lng] : DEFAULT_FALLBACK_CENTER
-  const initialZoom = location ? zoomForRadius(radiusKm) : 2
+  const initialCenter =
+    searchMode === 'region' && selectedRegion
+      ? [selectedRegion.lat, selectedRegion.lng]
+      : location
+        ? [location.lat, location.lng]
+        : DEFAULT_FALLBACK_CENTER
+  const initialZoom =
+    searchMode === 'region' && selectedRegion ? 7 : location ? zoomForRadius(radiusKm) : 2
 
   const selectedHours = selectedPharmacy
     ? evaluateOpeningHours(selectedPharmacy.openingHours)
@@ -182,7 +219,7 @@ export function PharmacyMap({
               {locating ? 'Locating...' : 'Use GPS'}
             </button>
 
-            {location && (
+            {(location || selectedRegion) && (
               <button
                 type="button"
                 onClick={() => {
@@ -199,14 +236,16 @@ export function PharmacyMap({
 
           <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
             {loading
-              ? 'Loading pharmacies...'
-              : `${pharmacies.length} ${pharmacies.length === 1 ? 'pharmacy' : 'pharmacies'} within ${radiusKm} km`}
+              ? 'Loading places...'
+              : searchMode === 'region' && selectedRegion
+                ? `${pharmacies.length} places in ${selectedRegion.shortName}`
+                : `${pharmacies.length} places within ${radiusKm} km`}
           </span>
         </div>
 
-        {/* Inline Radius Selector */}
-        {onChangeRadius && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+        {/* Inline Radius Selector & Pin Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+          {searchMode === 'nearby' && onChangeRadius ? (
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Radius:
@@ -228,12 +267,23 @@ export function PharmacyMap({
                 ))}
               </div>
             </div>
+          ) : (
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {selectedRegion ? `Showing ${selectedRegion.displayName}` : 'State & City View'}
+            </span>
+          )}
 
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Tap any green cross pin or card below to inspect
+          <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
+              Medical Shop
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-sky-600" />
+              Hospital / Clinic
             </span>
           </div>
-        )}
+        </div>
       </div>
 
       {geoError && (
@@ -257,7 +307,7 @@ export function PharmacyMap({
       {isPickingLocation && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200">
           <span>
-            Tap anywhere on the map to set your manual search center and fetch pharmacies within{' '}
+            Tap anywhere on the map to set your manual search center and fetch places within{' '}
             {radiusKm} km.
           </span>
           <button
@@ -288,6 +338,8 @@ export function PharmacyMap({
           />
 
           <MapViewportController
+            searchMode={searchMode}
+            selectedRegion={selectedRegion}
             location={location}
             radiusKm={radiusKm}
             selectedPharmacy={selectedPharmacy}
@@ -301,17 +353,19 @@ export function PharmacyMap({
 
           {location && (
             <>
-              <Circle
-                center={[location.lat, location.lng]}
-                radius={radiusKm * 1000}
-                pathOptions={{
-                  color: '#059669',
-                  fillColor: '#10b981',
-                  fillOpacity: 0.08,
-                  weight: 1.5,
-                  dashArray: '6 6',
-                }}
-              />
+              {searchMode === 'nearby' && (
+                <Circle
+                  center={[location.lat, location.lng]}
+                  radius={radiusKm * 1000}
+                  pathOptions={{
+                    color: '#059669',
+                    fillColor: '#10b981',
+                    fillOpacity: 0.08,
+                    weight: 1.5,
+                    dashArray: '6 6',
+                  }}
+                />
+              )}
 
               <Marker
                 position={[location.lat, location.lng]}
@@ -333,12 +387,20 @@ export function PharmacyMap({
 
           {pharmacies.map((pharmacy) => {
             const isSelected = pharmacy.id === selectedPharmacyId
+            const isHospital = pharmacy.category === 'Hospital' || pharmacy.category === 'Clinic'
+            const icon = isHospital
+              ? isSelected
+                ? selectedHospitalIcon
+                : hospitalIcon
+              : isSelected
+                ? selectedPharmacyIcon
+                : pharmacyIcon
             const hours = evaluateOpeningHours(pharmacy.openingHours)
             return (
               <Marker
                 key={pharmacy.id}
                 position={[pharmacy.lat, pharmacy.lng]}
-                icon={isSelected ? activePharmacyIcon : defaultPharmacyIcon}
+                icon={icon}
                 eventHandlers={{
                   click: () => {
                     if (!isPickingLocation) {
@@ -350,6 +412,9 @@ export function PharmacyMap({
                 <Popup>
                   <div className="min-w-[200px] max-w-[240px] space-y-2">
                     <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                        {pharmacy.category}
+                      </span>
                       <p className="text-sm font-bold text-[#0b1b34] dark:text-white">
                         {pharmacy.name || 'Name unavailable'}
                       </p>
@@ -379,23 +444,27 @@ export function PharmacyMap({
           })}
         </MapContainer>
 
-        {!location && !isPickingLocation && (
+        {!location && !selectedRegion && !isPickingLocation && (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-[400] flex justify-center">
             <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs shadow-lg backdrop-blur dark:border-slate-700 dark:bg-[#0b1b34]/95">
               <span className="font-medium text-slate-700 dark:text-slate-200">
-                No active location yet. Enable GPS or tap <strong>Pick Location on Map</strong>.
+                No active location yet. Enable GPS, search a state, or tap{' '}
+                <strong>Pick Location on Map</strong>.
               </span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Selected pharmacy preview sheet OR quick nearest pharmacy strip */}
+      {/* Selected preview sheet OR quick nearest strip */}
       {selectedPharmacy ? (
         <div className="animate-fade-slide-up rounded-3xl border border-emerald-300 bg-white p-4 shadow-md dark:border-emerald-500/40 dark:bg-[#0d1f3a]">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#0b1b34]/10 px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#0b1b34] dark:bg-slate-700 dark:text-slate-200">
+                  {selectedPharmacy.category}
+                </span>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                   {formatApproxDistance(selectedPharmacy.distanceKm)} approx.
                 </span>
@@ -472,20 +541,25 @@ export function PharmacyMap({
       ) : (
         pharmacies.length > 0 && (
           <div className="space-y-2">
-            <p className="px-1 text-xs font-bold text-slate-500 uppercase tracking-wide dark:text-slate-400">
-              Quick Jump · Nearest Pharmacies
+            <p className="px-1 text-xs font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+              Quick Jump · Nearest Places
             </p>
             <div className="flex gap-2.5 overflow-x-auto pb-1">
-              {pharmacies.slice(0, 8).map((pharmacy) => (
+              {pharmacies.slice(0, 10).map((pharmacy) => (
                 <button
                   key={pharmacy.id}
                   type="button"
                   onClick={() => onSelectPharmacy(pharmacy.id)}
-                  className="flex min-w-[200px] max-w-[220px] shrink-0 flex-col items-start gap-1 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-xs transition-all hover:border-emerald-400 hover:shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a] dark:hover:border-emerald-500/50"
+                  className="flex min-w-[205px] max-w-[225px] shrink-0 flex-col items-start gap-1 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-xs transition-all hover:border-emerald-400 hover:shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a] dark:hover:border-emerald-500/50"
                 >
-                  <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                    {formatApproxDistance(pharmacy.distanceKm)} approx.
-                  </span>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                      {formatApproxDistance(pharmacy.distanceKm)}
+                    </span>
+                    <span className="text-[10px] font-bold uppercase text-slate-400">
+                      {pharmacy.category}
+                    </span>
+                  </div>
                   <span className="line-clamp-1 text-xs font-bold text-[#0b1b34] dark:text-white">
                     {pharmacy.name || 'Name unavailable'}
                   </span>
