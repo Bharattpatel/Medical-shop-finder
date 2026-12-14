@@ -16,19 +16,24 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import {
+  ALL_INDIAN_STATES_AND_UTS,
+  INDIAN_STATES,
+  INDIAN_UNION_TERRITORIES,
+} from '../data/indianStates.js'
 import { evaluateOpeningHours } from '../utils/openingHours.js'
 import { RADIUS_OPTIONS_KM, REGION_RESULT_LIMIT } from '../utils/overpass.js'
 import { PharmacyCard } from './PharmacyCard.jsx'
 
-const QUICK_STATES = [
-  'Gujarat, India',
-  'Maharashtra, India',
-  'Karnataka, India',
-  'Delhi, India',
-  'Tamil Nadu, India',
-  'Rajasthan, India',
-  'Uttar Pradesh, India',
-  'Kerala, India',
+const FEATURED_STATES = [
+  'Gujarat',
+  'Maharashtra',
+  'Karnataka',
+  'Delhi',
+  'Tamil Nadu',
+  'Rajasthan',
+  'Uttar Pradesh',
+  'Kerala',
 ]
 
 const FACILITY_OPTIONS = [
@@ -107,6 +112,7 @@ export function HomeView({
   onOpenCompass,
 }) {
   const [now, setNow] = useState(() => new Date())
+  const [showAllStates, setShowAllStates] = useState(false)
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 60000)
@@ -253,62 +259,114 @@ export function HomeView({
             </p>
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              onSearchRegion(regionQuery)
-            }}
-            className="flex flex-col gap-2 sm:flex-row"
-          >
-            <div className="relative flex-1">
-              <Globe2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-emerald-600 dark:text-emerald-400" />
-              <input
-                type="text"
-                value={regionQuery}
-                onChange={(e) => onChangeRegionQuery(e.target.value)}
-                placeholder="Enter state, district, or city name..."
-                aria-label="Enter state, district, or city name"
-                className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-sm text-[#0b1b34] caret-emerald-600 placeholder-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#081529] dark:text-white dark:caret-emerald-400 dark:focus:border-emerald-400 dark:focus:bg-[#0b1b34]"
-              />
+          {/* State/UT Selector Dropdown + Search Form */}
+          <div className="grid gap-2.5 sm:grid-cols-12">
+            <div className="sm:col-span-5">
+              <label htmlFor="state-ut-select" className="sr-only">
+                Select any Indian State or Union Territory
+              </label>
+              <select
+                id="state-ut-select"
+                value={
+                  ALL_INDIAN_STATES_AND_UTS.find(
+                    (name) => name.toLowerCase() === (selectedRegion?.shortName || '').toLowerCase(),
+                  ) || ''
+                }
+                onChange={(e) => {
+                  const chosen = e.target.value
+                  if (!chosen) return
+                  const q = `${chosen}, India`
+                  onChangeRegionQuery(q)
+                  onSearchRegion(q)
+                }}
+                className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-[#0b1b34] transition-colors focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#081529] dark:text-white dark:focus:border-emerald-400 dark:focus:bg-[#0b1b34]"
+              >
+                <option value="">Select any State / UT (36)...</option>
+                <optgroup label="States (28)">
+                  {INDIAN_STATES.map((stateName) => (
+                    <option key={stateName} value={stateName}>
+                      {stateName}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Union Territories (8)">
+                  {INDIAN_UNION_TERRITORIES.map((utName) => (
+                    <option key={utName} value={utName}>
+                      {utName}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
             </div>
 
-            <button
-              type="submit"
-              disabled={searchingRegion || regionQuery.trim().length < 2}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-55 dark:bg-emerald-500 dark:text-[#071121]"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                onSearchRegion(regionQuery)
+              }}
+              className="flex flex-col gap-2 sm:col-span-7 sm:flex-row"
             >
-              <Search className={`h-4 w-4 ${searchingRegion ? 'animate-pulse' : ''}`} />
-              {searchingRegion ? 'Finding Area...' : 'Search Area'}
-            </button>
-          </form>
+              <div className="relative flex-1">
+                <Globe2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-emerald-600 dark:text-emerald-400" />
+                <input
+                  type="text"
+                  value={regionQuery}
+                  onChange={(e) => onChangeRegionQuery(e.target.value)}
+                  placeholder="Or type any district, city, or state..."
+                  aria-label="Enter state, district, or city name"
+                  className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-sm text-[#0b1b34] caret-emerald-600 placeholder-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#081529] dark:text-white dark:caret-emerald-400 dark:focus:border-emerald-400 dark:focus:bg-[#0b1b34]"
+                />
+              </div>
 
-          {/* Quick State Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Quick states:
-            </span>
-            {QUICK_STATES.map((stateLabel) => {
-              const shortLabel = stateLabel.split(',')[0]
-              const isSelected =
-                selectedRegion?.shortName?.toLowerCase() === shortLabel.toLowerCase()
-              return (
-                <button
-                  key={stateLabel}
-                  type="button"
-                  onClick={() => {
-                    onChangeRegionQuery(stateLabel)
-                    onSearchRegion(stateLabel)
-                  }}
-                  className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all ${
-                    isSelected
-                      ? 'bg-[#0b1b34] text-white dark:bg-emerald-500 dark:text-[#071121]'
-                      : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 dark:bg-[#081529] dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {shortLabel}
-                </button>
-              )
-            })}
+              <button
+                type="submit"
+                disabled={searchingRegion || regionQuery.trim().length < 2}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-55 dark:bg-emerald-500 dark:text-[#071121]"
+              >
+                <Search className={`h-4 w-4 ${searchingRegion ? 'animate-pulse' : ''}`} />
+                {searchingRegion ? 'Finding...' : 'Search'}
+              </button>
+            </form>
+          </div>
+
+          {/* Quick State Chips (expandable to all 36 States & UTs) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                States &amp; UTs:
+              </span>
+              {(showAllStates ? ALL_INDIAN_STATES_AND_UTS : FEATURED_STATES).map((stateName) => {
+                const isSelected =
+                  selectedRegion?.shortName?.toLowerCase() === stateName.toLowerCase()
+                const queryLabel = `${stateName}, India`
+                return (
+                  <button
+                    key={stateName}
+                    type="button"
+                    onClick={() => {
+                      onChangeRegionQuery(queryLabel)
+                      onSearchRegion(queryLabel)
+                    }}
+                    className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all ${
+                      isSelected
+                        ? 'bg-[#0b1b34] text-white dark:bg-emerald-500 dark:text-[#071121]'
+                        : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 dark:bg-[#081529] dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {stateName}
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                onClick={() => setShowAllStates((v) => !v)}
+                className="rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+              >
+                {showAllStates
+                  ? 'Show fewer'
+                  : `View all ${ALL_INDIAN_STATES_AND_UTS.length} States & UTs`}
+              </button>
+            </div>
           </div>
 
           {regionSearchError && (

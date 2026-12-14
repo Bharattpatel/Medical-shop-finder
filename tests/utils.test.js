@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  ALL_INDIAN_STATES_AND_UTS,
+  INDIAN_STATES,
+  INDIAN_UNION_TERRITORIES,
+} from '../src/data/indianStates.js'
+import {
   calculateBearingDegrees,
   formatApproxDistance,
   getCardinalDirection,
@@ -158,4 +163,10 @@ test('buildOverpassAreaId maps OSM relation and way IDs accurately', () => {
   assert.equal(buildOverpassAreaId('relation', 1953590), 3601953590)
   assert.equal(buildOverpassAreaId('way', 12345), 2400012345)
   assert.equal(buildOverpassAreaId('node', 999), null)
+})
+
+test('indianStates includes all 28 states and 8 union territories', () => {
+  assert.equal(INDIAN_STATES.length, 28)
+  assert.equal(INDIAN_UNION_TERRITORIES.length, 8)
+  assert.equal(ALL_INDIAN_STATES_AND_UTS.length, 36)
 })

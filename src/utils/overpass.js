@@ -136,19 +136,23 @@ export function processOverpassElements(elements, centerLat, centerLng, maxRadiu
   })
 }
 
-function buildTagClauses(filterExpr, categoryMode = 'pharmacy', compact = false) {
+function buildTagClauses(
+  filterExpr,
+  categoryMode = 'pharmacy',
+  { compact = false, elementType = 'nwr' } = {},
+) {
   const pharmacyClauses = compact
-    ? [`  nwr["amenity"="pharmacy"]${filterExpr};`]
+    ? [`  ${elementType}["amenity"="pharmacy"]${filterExpr};`]
     : [
-        `  nwr["amenity"="pharmacy"]${filterExpr};`,
-        `  nwr["shop"="chemist"]${filterExpr};`,
+        `  ${elementType}["amenity"="pharmacy"]${filterExpr};`,
+        `  ${elementType}["shop"="chemist"]${filterExpr};`,
       ]
   const hospitalClauses = compact
-    ? [`  nwr["amenity"="hospital"]${filterExpr};`]
+    ? [`  ${elementType}["amenity"="hospital"]${filterExpr};`]
     : [
-        `  nwr["amenity"="hospital"]${filterExpr};`,
-        `  nwr["healthcare"="hospital"]${filterExpr};`,
-        `  nwr["amenity"="clinic"]${filterExpr};`,
+        `  ${elementType}["amenity"="hospital"]${filterExpr};`,
+        `  ${elementType}["healthcare"="hospital"]${filterExpr};`,
+        `  ${elementType}["amenity"="clinic"]${filterExpr};`,
       ]
 
   if (categoryMode === 'hospital') return hospitalClauses.join('\n')
@@ -165,12 +169,19 @@ ${clauses}
 out center tags;`
 }
 
-function buildOverpassRegionQuery(region, categoryMode = 'all') {
+function buildOverpassRegionQuery(region, categoryMode = 'all', { forceNodesOnly = false } = {}) {
   if (Array.isArray(region.boundingbox) && region.boundingbox.length === 4) {
     const [south, north, west, east] = region.boundingbox
-    const isLargeRegion = Math.abs(north - south) > 1.2 || Math.abs(east - west) > 1.2
+    const isStateScale =
+      forceNodesOnly ||
+      ['state', 'province', 'region', 'country', 'administrative'].includes(region.addressType) ||
+      Math.abs(north - south) > 0.35 ||
+      Math.abs(east - west) > 0.35
     const bboxExpr = `(${south},${west},${north},${east})`
-    const clauses = buildTagClauses(bboxExpr, categoryMode, isLargeRegion)
+    const clauses = buildTagClauses(bboxExpr, categoryMode, {
+      compact: isStateScale,
+      elementType: isStateScale ? 'node' : 'nwr',
+    })
     return `[out:json][timeout:25];
 (
 ${clauses}
@@ -180,7 +191,10 @@ out center tags ${REGION_RESULT_LIMIT};`
 
   const areaId = buildOverpassAreaId(region.osmType, region.osmId)
   if (areaId) {
-    const clauses = buildTagClauses('(area.searchArea)', categoryMode, true)
+    const clauses = buildTagClauses('(area.searchArea)', categoryMode, {
+      compact: true,
+      elementType: 'node',
+    })
     return `[out:json][timeout:25];
 area(${areaId})->.searchArea;
 (
@@ -456,7 +470,20 @@ export async function fetchPlacesByRegion({
   }
 
   const query = buildOverpassRegionQuery(region, categoryMode)
-  const fetchPromise = runOverpassWithFallback(query, signal)
+  const fetchPromise = (async () => {
+    try {
+      return await runOverpassWithFallback(query, signal)
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err
+      const fallbackQuery = buildOverpassRegionQuery(region, categoryMode, {
+        forceNodesOnly: true,
+      })
+      if (fallbackQuery !== query) {
+        return await runOverpassWithFallback(fallbackQuery, signal)
+      }
+      throw err
+    }
+  })()
   inFlightRequests.set(cacheKey, fetchPromise)
 
   try {
