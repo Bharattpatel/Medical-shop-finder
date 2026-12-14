@@ -23,6 +23,7 @@ import {
 } from 'react-leaflet'
 import { formatApproxDistance, getGoogleMapsDirectionsUrl } from '../utils/distance.js'
 import { evaluateOpeningHours } from '../utils/openingHours.js'
+import { RADIUS_OPTIONS_KM } from '../utils/overpass.js'
 
 const DEFAULT_FALLBACK_CENTER = [20, 0]
 
@@ -121,6 +122,7 @@ function MapClickHandler({ isPickingLocation, onPickLocation }) {
 export function PharmacyMap({
   location,
   radiusKm,
+  onChangeRadius,
   pharmacies,
   selectedPharmacyId,
   onSelectPharmacy,
@@ -154,51 +156,84 @@ export function PharmacyMap({
   return (
     <div className="animate-fade-slide-up space-y-3">
       {/* Map controls toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a]">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onTogglePickMode}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
-              isPickingLocation
-                ? 'bg-[#0b1b34] text-white shadow-sm ring-2 ring-emerald-400 dark:bg-emerald-500 dark:text-[#071121]'
-                : 'border border-slate-200 bg-slate-50 text-[#0b1b34] hover:border-emerald-300 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-            {isPickingLocation ? 'Tap Map to Set Pin...' : 'Pick Location on Map'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onUseGps}
-            disabled={locating}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
-          >
-            <LocateFixed className={`h-3.5 w-3.5 ${locating ? 'animate-spin' : ''}`} />
-            {locating ? 'Locating...' : 'Use GPS'}
-          </button>
-
-          {location && (
+      <div className="flex flex-col gap-2.5 rounded-3xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                onSelectPharmacy(null)
-                setRecenterNonce((n) => n + 1)
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+              onClick={onTogglePickMode}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold transition-all ${
+                isPickingLocation
+                  ? 'bg-[#0b1b34] text-white shadow-sm ring-2 ring-emerald-400 dark:bg-emerald-500 dark:text-[#071121]'
+                  : 'border border-slate-200 bg-slate-50 text-[#0b1b34] hover:border-emerald-300 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+              }`}
             >
-              <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              Re-center
+              <Crosshair className="h-3.5 w-3.5" />
+              {isPickingLocation ? 'Tap Map to Set Pin...' : 'Pick Location on Map'}
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={onUseGps}
+              disabled={locating}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+            >
+              <LocateFixed className={`h-3.5 w-3.5 ${locating ? 'animate-spin' : ''}`} />
+              {locating ? 'Locating...' : 'Use GPS'}
+            </button>
+
+            {location && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectPharmacy(null)
+                  setRecenterNonce((n) => n + 1)
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200"
+              >
+                <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                Re-center
+              </button>
+            )}
+          </div>
+
+          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            {loading
+              ? 'Loading pharmacies...'
+              : `${pharmacies.length} ${pharmacies.length === 1 ? 'pharmacy' : 'pharmacies'} within ${radiusKm} km`}
+          </span>
         </div>
 
-        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          {loading
-            ? 'Loading pharmacies...'
-            : `${pharmacies.length} ${pharmacies.length === 1 ? 'pharmacy' : 'pharmacies'} within ${radiusKm} km`}
-        </span>
+        {/* Inline Radius Selector */}
+        {onChangeRadius && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Radius:
+              </span>
+              <div className="inline-flex rounded-xl bg-slate-100 p-0.5 dark:bg-[#081529]">
+                {RADIUS_OPTIONS_KM.map((km) => (
+                  <button
+                    key={km}
+                    type="button"
+                    onClick={() => onChangeRadius(km)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-all ${
+                      radiusKm === km
+                        ? 'bg-[#0b1b34] text-white dark:bg-emerald-500 dark:text-[#071121]'
+                        : 'text-slate-600 hover:text-[#0b1b34] dark:text-slate-300'
+                    }`}
+                  >
+                    {km} km
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tap any green cross pin or card below to inspect
+            </span>
+          </div>
+        )}
       </div>
 
       {geoError && (
@@ -220,7 +255,7 @@ export function PharmacyMap({
       )}
 
       {isPickingLocation && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200">
           <span>
             Tap anywhere on the map to set your manual search center and fetch pharmacies within{' '}
             {radiusKm} km.
@@ -228,7 +263,7 @@ export function PharmacyMap({
           <button
             type="button"
             onClick={onTogglePickMode}
-            className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0b1b34] shadow-xs dark:bg-slate-800 dark:text-white"
+            className="shrink-0 rounded-xl bg-white px-3 py-1 text-xs font-semibold text-[#0b1b34] shadow-xs dark:bg-slate-800 dark:text-white"
           >
             Cancel
           </button>
@@ -245,7 +280,7 @@ export function PharmacyMap({
           center={initialCenter}
           zoom={initialZoom}
           scrollWheelZoom
-          className="h-[58dvh] min-h-[360px] w-full md:h-[600px]"
+          className="h-[52dvh] min-h-[340px] w-full md:h-[540px]"
         >
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -332,7 +367,7 @@ export function PharmacyMap({
                       href={getGoogleMapsDirectionsUrl(pharmacy.lat, pharmacy.lng)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <Navigation className="h-3.5 w-3.5" />
                       Get Directions
@@ -355,9 +390,9 @@ export function PharmacyMap({
         )}
       </div>
 
-      {/* Selected pharmacy preview sheet */}
-      {selectedPharmacy && (
-        <div className="animate-fade-slide-up rounded-2xl border border-emerald-200 bg-white p-4 shadow-md dark:border-emerald-500/35 dark:bg-[#0d1f3a]">
+      {/* Selected pharmacy preview sheet OR quick nearest pharmacy strip */}
+      {selectedPharmacy ? (
+        <div className="animate-fade-slide-up rounded-3xl border border-emerald-300 bg-white p-4 shadow-md dark:border-emerald-500/40 dark:bg-[#0d1f3a]">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -390,29 +425,39 @@ export function PharmacyMap({
               type="button"
               onClick={() => onSelectPharmacy(null)}
               aria-label="Close preview"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+              className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <a
               href={getGoogleMapsDirectionsUrl(selectedPharmacy.lat, selectedPharmacy.lng)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#071121]"
+              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#071121]"
             >
               <Navigation className="h-4 w-4" />
               Get Directions
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
 
+            {selectedPharmacy.phone && (
+              <a
+                href={`tel:${selectedPharmacy.phone.replace(/\s+/g, '')}`}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+              >
+                <Phone className="h-4 w-4" />
+                Call
+              </a>
+            )}
+
             <button
               type="button"
               onClick={() => onToggleFavorite(selectedPharmacy)}
               aria-label="Toggle favorite"
-              className={`inline-flex items-center justify-center rounded-xl border px-3.5 py-2 text-sm font-semibold ${
+              className={`inline-flex min-h-[42px] items-center justify-center rounded-2xl border px-3.5 py-2 text-sm font-semibold ${
                 isFavorite(selectedPharmacy.id)
                   ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400'
                   : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -424,6 +469,34 @@ export function PharmacyMap({
             </button>
           </div>
         </div>
+      ) : (
+        pharmacies.length > 0 && (
+          <div className="space-y-2">
+            <p className="px-1 text-xs font-bold text-slate-500 uppercase tracking-wide dark:text-slate-400">
+              Quick Jump · Nearest Pharmacies
+            </p>
+            <div className="flex gap-2.5 overflow-x-auto pb-1">
+              {pharmacies.slice(0, 8).map((pharmacy) => (
+                <button
+                  key={pharmacy.id}
+                  type="button"
+                  onClick={() => onSelectPharmacy(pharmacy.id)}
+                  className="flex min-w-[200px] max-w-[220px] shrink-0 flex-col items-start gap-1 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-xs transition-all hover:border-emerald-400 hover:shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a] dark:hover:border-emerald-500/50"
+                >
+                  <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    {formatApproxDistance(pharmacy.distanceKm)} approx.
+                  </span>
+                  <span className="line-clamp-1 text-xs font-bold text-[#0b1b34] dark:text-white">
+                    {pharmacy.name || 'Name unavailable'}
+                  </span>
+                  <span className="line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {pharmacy.address || 'Address unavailable'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )
       )}
     </div>
   )

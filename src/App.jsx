@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BottomNav } from './components/BottomNav.jsx'
+import { CompassView } from './components/CompassView.jsx'
 import { FavoritesView } from './components/FavoritesView.jsx'
 import { Header } from './components/Header.jsx'
 import { HomeView } from './components/HomeView.jsx'
@@ -39,10 +40,21 @@ export default function App() {
   const [fromCache, setFromCache] = useState(false)
 
   const [selectedPharmacyId, setSelectedPharmacyId] = useState(null)
+  const [compassTargetId, setCompassTargetId] = useState(null)
   const [isPickingLocation, setIsPickingLocation] = useState(false)
   const [fetchNonce, setFetchNonce] = useState(0)
   const [forceNextRefresh, setForceNextRefresh] = useState(false)
   const [cacheNotice, setCacheNotice] = useState('')
+  const [toastMessage, setToastMessage] = useState('')
+  const toastTimerRef = useRef(null)
+
+  const showToast = useCallback((message) => {
+    setToastMessage(message)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage('')
+    }, 2400)
+  }, [])
 
   const [systemDark, setSystemDark] = useState(() => getSystemPrefersDark())
   const [installPromptEvent, setInstallPromptEvent] = useState(null)
@@ -192,11 +204,11 @@ export default function App() {
     [location],
   )
 
-  const handleToggleFavorite = useCallback((pharmacy) => {
-    setFavorites((prev) => {
-      const exists = prev.some((item) => item.id === pharmacy.id)
+  const handleToggleFavorite = useCallback(
+    (pharmacy) => {
+      const exists = favorites.some((item) => item.id === pharmacy.id)
       const next = exists
-        ? prev.filter((item) => item.id !== pharmacy.id)
+        ? favorites.filter((item) => item.id !== pharmacy.id)
         : [
             {
               id: pharmacy.id,
@@ -212,12 +224,14 @@ export default function App() {
               category: pharmacy.category,
               dispensing: pharmacy.dispensing,
             },
-            ...prev,
+            ...favorites,
           ]
+      setFavorites(next)
       saveFavorites(next)
-      return next
-    })
-  }, [])
+      showToast(exists ? 'Removed from Favorites' : 'Saved to Favorites')
+    },
+    [favorites, showToast],
+  )
 
   const isFavorite = useCallback(
     (id) => favorites.some((item) => item.id === id),
@@ -235,6 +249,11 @@ export default function App() {
     setActiveTab('map')
   }, [])
 
+  const handleOpenCompass = useCallback((pharmacy) => {
+    setCompassTargetId(pharmacy?.id || null)
+    setActiveTab('compass')
+  }, [])
+
   const handleOpenManualPicker = useCallback(() => {
     setSelectedPharmacyId(null)
     setIsPickingLocation(true)
@@ -247,8 +266,9 @@ export default function App() {
       setIsPickingLocation(false)
       setSelectedPharmacyId(null)
       applyLocation({ lat, lng, source: 'manual' })
+      showToast('Search location updated on map')
     },
-    [applyLocation, clearGeoError],
+    [applyLocation, clearGeoError, showToast],
   )
 
   const handleRefreshPharmacies = useCallback(() => {
@@ -313,11 +333,27 @@ export default function App() {
             fromCache={fromCache}
             onRequestGps={handleRequestGps}
             onPickOnMap={handleOpenManualPicker}
+            onOpenMapTab={() => setActiveTab('map')}
+            onOpenCompassTab={() => handleOpenCompass(null)}
             onRetryFetch={handleRefreshPharmacies}
             onRefreshPharmacies={handleRefreshPharmacies}
             isFavorite={isFavorite}
             onToggleFavorite={handleToggleFavorite}
             onViewOnMap={handleViewOnMap}
+            onOpenCompass={handleOpenCompass}
+          />
+        )}
+
+        {activeTab === 'compass' && (
+          <CompassView
+            location={location}
+            locating={locating}
+            radiusKm={radiusKm}
+            pharmacies={activePharmacies}
+            selectedTargetId={compassTargetId}
+            onSelectTargetId={setCompassTargetId}
+            onRequestGps={handleRequestGps}
+            onPickOnMap={handleOpenManualPicker}
           />
         )}
 
@@ -325,6 +361,7 @@ export default function App() {
           <PharmacyMap
             location={location}
             radiusKm={radiusKm}
+            onChangeRadius={setRadiusKm}
             pharmacies={activePharmacies}
             selectedPharmacyId={selectedPharmacyId}
             onSelectPharmacy={setSelectedPharmacyId}
@@ -347,6 +384,7 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onClearAllFavorites={handleClearAllFavorites}
             onViewOnMap={handleViewOnMap}
+            onOpenCompass={handleOpenCompass}
             onGoToHome={() => setActiveTab('home')}
           />
         )}
@@ -377,6 +415,16 @@ export default function App() {
         </a>{' '}
         via Overpass API · Straight-line distances are approximate.
       </footer>
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-fade-slide-up fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[#0b1b34] px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-emerald-400/30 md:bottom-6 dark:bg-emerald-500 dark:text-[#071121]"
+        >
+          {toastMessage}
+        </div>
+      )}
 
       <BottomNav
         activeTab={activeTab}

@@ -1,9 +1,11 @@
 import {
   AlertTriangle,
   Clock,
+  Compass,
   Crosshair,
   Info,
   LocateFixed,
+  Map,
   MapPin,
   RefreshCw,
   Search,
@@ -17,7 +19,7 @@ import { PharmacyCard } from './PharmacyCard.jsx'
 
 function SkeletonCard() {
   return (
-    <div className="animate-pulse rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0d1f3a]">
+    <div className="animate-pulse rounded-3xl border border-slate-200 bg-white p-4.5 dark:border-slate-800 dark:bg-[#0d1f3a]">
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 space-y-2.5">
           <div className="flex gap-2">
@@ -26,16 +28,22 @@ function SkeletonCard() {
           </div>
           <div className="h-5 w-3/4 rounded-lg bg-slate-200 dark:bg-slate-700" />
         </div>
-        <div className="h-9 w-9 rounded-xl bg-slate-200 dark:bg-slate-700" />
+        <div className="h-10 w-10 rounded-2xl bg-slate-200 dark:bg-slate-700" />
       </div>
-      <div className="mt-4 space-y-2">
-        <div className="h-4 w-5/6 rounded bg-slate-100 dark:bg-slate-800" />
-        <div className="h-4 w-1/2 rounded bg-slate-100 dark:bg-slate-800" />
-        <div className="h-4 w-2/3 rounded bg-slate-100 dark:bg-slate-800" />
+      <div className="mt-4 space-y-2 rounded-2xl bg-slate-50 p-3 dark:bg-[#081529]">
+        <div className="h-4 w-5/6 rounded bg-slate-200 dark:bg-slate-800" />
+        <div className="h-4 w-1/2 rounded bg-slate-200 dark:bg-slate-800" />
+        <div className="h-4 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
       </div>
-      <div className="mt-4 h-10 w-full rounded-xl bg-slate-200 dark:bg-slate-700" />
+      <div className="mt-4 h-10 w-full rounded-2xl bg-slate-200 dark:bg-slate-700" />
     </div>
   )
+}
+
+function formatShortCoords(lat, lng) {
+  const ns = lat >= 0 ? 'N' : 'S'
+  const ew = lng >= 0 ? 'E' : 'W'
+  return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(lng).toFixed(2)}°${ew}`
 }
 
 export function HomeView({
@@ -56,11 +64,14 @@ export function HomeView({
   fromCache,
   onRequestGps,
   onPickOnMap,
+  onOpenMapTab,
+  onOpenCompassTab,
   onRetryFetch,
   onRefreshPharmacies,
   isFavorite,
   onToggleFavorite,
   onViewOnMap,
+  onOpenCompass,
 }) {
   const [now, setNow] = useState(() => new Date())
 
@@ -117,31 +128,30 @@ export function HomeView({
 
   return (
     <div className="space-y-4">
-      {/* Location prompt / error banner */}
+      {/* Location Hero when no location is active */}
       {!location && (
-        <section className="animate-fade-slide-up overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b1b34] via-[#10284c] to-emerald-900 p-5 text-white shadow-lg">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-2">
+        <section className="animate-fade-slide-up overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b1b34] via-[#10284c] to-emerald-900 p-5 text-white shadow-lg sm:p-6">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2.5">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
                 <Shield className="h-3.5 w-3.5" />
                 Privacy-first · No backend · Live OpenStreetMap
               </span>
-              <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
-                Find nearby pharmacies in seconds
+              <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+                Find nearby pharmacies fast
               </h1>
-              <p className="max-w-xl text-sm text-slate-200/90">
-                Allow GPS access to detect nearby pharmacies within {radiusKm} km, or tap a
-                location directly on the map. Your coordinates stay in memory only unless you opt
-                in under Settings.
+              <p className="max-w-xl text-sm leading-relaxed text-slate-200/90">
+                Use your GPS location to discover pharmacies within {radiusKm} km, or tap any spot
+                on the interactive map. Coordinates stay in memory unless you opt in under Settings.
               </p>
             </div>
 
-            <div className="flex shrink-0 flex-col gap-2 sm:min-w-[200px]">
+            <div className="flex shrink-0 flex-col gap-2.5 sm:min-w-[215px]">
               <button
                 type="button"
                 onClick={onRequestGps}
                 disabled={locating}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-bold text-[#071121] shadow-sm transition-all hover:bg-emerald-400 disabled:opacity-60"
+                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-bold text-[#071121] shadow-sm transition-all hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
               >
                 <LocateFixed className={`h-4 w-4 ${locating ? 'animate-spin' : ''}`} />
                 {locating ? 'Detecting GPS...' : 'Use My GPS Location'}
@@ -149,7 +159,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={onPickOnMap}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20 active:scale-[0.98]"
               >
                 <Crosshair className="h-4 w-4" />
                 Pick Location on Map
@@ -159,6 +169,63 @@ export function HomeView({
         </section>
       )}
 
+      {/* Compact Active Location Strip */}
+      {location && (
+        <section className="animate-fade-slide-up flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3 dark:border-emerald-500/25 dark:bg-emerald-500/10">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-[#071121]">
+              <LocateFixed className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-xs font-bold text-[#0b1b34] dark:text-white">
+                {location.source === 'gps' ? 'GPS Location Active' : 'Custom Map Pin Active'}
+              </p>
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Center: {formatShortCoords(location.lat, location.lng)} · Searching within {radiusKm}{' '}
+                km
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenCompassTab}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#071121] dark:hover:bg-emerald-400"
+            >
+              <Compass className="h-3.5 w-3.5" />
+              Compass
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMapTab}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0b1b34] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            >
+              <Map className="h-3.5 w-3.5" />
+              View on Map
+            </button>
+            <button
+              type="button"
+              onClick={onPickOnMap}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0b1b34] transition-colors hover:border-emerald-300 dark:border-slate-700 dark:bg-[#0d1f3a] dark:text-slate-100"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              Change Pin
+            </button>
+            <button
+              type="button"
+              onClick={onRequestGps}
+              disabled={locating}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-60 dark:border-emerald-500/35 dark:bg-[#0d1f3a] dark:text-emerald-300"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${locating ? 'animate-spin' : ''}`} />
+              {locating ? 'Locating...' : 'Update GPS'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* GPS / Permission Error Banner */}
       {geoError && (
         <div
           role="alert"
@@ -200,7 +267,7 @@ export function HomeView({
 
       {/* Search & Filter Panel */}
       <section className="rounded-3xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0d1f3a]">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -208,16 +275,16 @@ export function HomeView({
               role="searchbox"
               value={searchQuery}
               onChange={(e) => onChangeSearchQuery(e.target.value)}
-              placeholder="Search by pharmacy name..."
+              placeholder="Search pharmacies by name (e.g. Apollo, MedPlus)..."
               aria-label="Search by pharmacy name"
-              className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-9 pl-10 text-sm text-[#0b1b34] caret-emerald-600 placeholder-slate-400 transition-colors focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#081529] dark:text-white dark:caret-emerald-400 dark:placeholder-slate-400 dark:focus:border-emerald-400 dark:focus:bg-[#0b1b34]"
+              className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-10 text-sm text-[#0b1b34] caret-emerald-600 placeholder-slate-400 transition-colors focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#081529] dark:text-white dark:caret-emerald-400 dark:placeholder-slate-400 dark:focus:border-emerald-400 dark:focus:bg-[#0b1b34]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onChangeSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-xl p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -225,52 +292,44 @@ export function HomeView({
           </div>
 
           {location && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onPickOnMap}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-[#0b1b34] transition-colors hover:border-emerald-300 hover:bg-emerald-50 dark:border-slate-700 dark:bg-[#081529] dark:text-slate-200"
-              >
-                <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Change Pin
-              </button>
-              <button
-                type="button"
-                onClick={onRefreshPharmacies}
-                disabled={loadingPharmacies}
-                title="Refresh pharmacy results"
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingPharmacies ? 'animate-spin' : ''}`} />
-                Reload
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onRefreshPharmacies}
+              disabled={loadingPharmacies}
+              title="Fetch latest pharmacy data from Overpass API"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingPharmacies ? 'animate-spin' : ''}`} />
+              {loadingPharmacies ? 'Refreshing...' : 'Refresh List'}
+            </button>
           )}
         </div>
 
         {/* Radius & Opening Hours Filters */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Search radius">
             <span className="mr-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Radius:
+              Within:
             </span>
-            {RADIUS_OPTIONS_KM.map((km) => {
-              const selected = radiusKm === km
-              return (
-                <button
-                  key={km}
-                  type="button"
-                  onClick={() => onChangeRadius(km)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                    selected
-                      ? 'bg-[#0b1b34] text-white shadow-xs dark:bg-emerald-500 dark:text-[#071121]'
-                      : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {km} km
-                </button>
-              )
-            })}
+            <div className="inline-flex rounded-2xl bg-slate-100 p-1 dark:bg-[#081529]">
+              {RADIUS_OPTIONS_KM.map((km) => {
+                const selected = radiusKm === km
+                return (
+                  <button
+                    key={km}
+                    type="button"
+                    onClick={() => onChangeRadius(km)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                      selected
+                        ? 'bg-[#0b1b34] text-white shadow-xs dark:bg-emerald-500 dark:text-[#071121]'
+                        : 'text-slate-600 hover:text-[#0b1b34] dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    {km} km
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -283,17 +342,19 @@ export function HomeView({
                   ? `Filter pharmacies currently open (${hoursStats.supportedCount} with hours data)`
                   : 'Unavailable: no parseable opening hours data in current results'
               }
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
                 filterOpenNow && hoursFiltersSupported
                   ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-[#071121]'
                   : 'border border-slate-200 bg-white text-slate-700 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              <Clock className="h-3.5 w-3.5" />
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  filterOpenNow && hoursFiltersSupported ? 'bg-white dark:bg-[#071121]' : 'bg-emerald-500'
+                }`}
+              />
               Open Now
-              {hoursFiltersSupported && (
-                <span className="opacity-75">({hoursStats.openCount})</span>
-              )}
+              {hoursFiltersSupported && <span className="opacity-80">({hoursStats.openCount})</span>}
             </button>
 
             <button
@@ -305,16 +366,15 @@ export function HomeView({
                   ? 'Filter pharmacies tagged 24/7 in OpenStreetMap'
                   : 'Unavailable: no parseable opening hours data in current results'
               }
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
                 filter247 && hoursFiltersSupported
                   ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-[#071121]'
                   : 'border border-slate-200 bg-white text-slate-700 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
+              <Clock className="h-3.5 w-3.5" />
               24/7
-              {hoursFiltersSupported && (
-                <span className="opacity-75">({hoursStats.count247})</span>
-              )}
+              {hoursFiltersSupported && <span className="opacity-80">({hoursStats.count247})</span>}
             </button>
           </div>
         </div>
@@ -342,7 +402,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onRetryFetch}
-              className="shrink-0 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+              className="shrink-0 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
             >
               Retry
             </button>
@@ -356,18 +416,29 @@ export function HomeView({
           <p>
             Showing <strong className="text-[#0b1b34] dark:text-white">{filteredPharmacies.length}</strong>{' '}
             {filteredPharmacies.length === 1 ? 'pharmacy' : 'pharmacies'} within{' '}
-            <strong className="text-[#0b1b34] dark:text-white">{radiusKm} km</strong> · Nearest first
-            (approx. straight-line distance)
+            <strong className="text-[#0b1b34] dark:text-white">{radiusKm} km</strong> · Sorted nearest
+            first (approx. straight-line distance)
           </p>
-          <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            {fromCache ? 'Cached (5m TTL)' : 'Live Overpass API'}
-          </span>
+          <div className="flex items-center gap-2">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+              >
+                Reset filters
+              </button>
+            )}
+            <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {fromCache ? 'Cached (5m TTL)' : 'Live Overpass API'}
+            </span>
+          </div>
         </div>
       )}
 
       {/* Loading Skeletons */}
       {(locating || loadingPharmacies) && (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3.5 md:grid-cols-2">
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />
@@ -377,7 +448,7 @@ export function HomeView({
 
       {/* Pharmacy list */}
       {!locating && !loadingPharmacies && location && filteredPharmacies.length > 0 && (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3.5 md:grid-cols-2">
           {filteredPharmacies.map((pharmacy, idx) => (
             <PharmacyCard
               key={pharmacy.id}
@@ -385,6 +456,8 @@ export function HomeView({
               isFavorite={isFavorite(pharmacy.id)}
               onToggleFavorite={onToggleFavorite}
               onViewOnMap={onViewOnMap}
+              onOpenCompass={onOpenCompass}
+              isNearest={idx === 0 && !hasActiveFilters}
               now={now}
               animationDelayMs={idx * 35}
             />

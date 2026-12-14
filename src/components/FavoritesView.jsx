@@ -9,6 +9,7 @@ export function FavoritesView({
   onToggleFavorite,
   onClearAllFavorites,
   onViewOnMap,
+  onOpenCompass,
   onGoToHome,
 }) {
   const [query, setQuery] = useState('')
@@ -107,6 +108,7 @@ export function FavoritesView({
               isFavorite
               onToggleFavorite={onToggleFavorite}
               onViewOnMap={onViewOnMap}
+              onOpenCompass={onOpenCompass}
               animationDelayMs={idx * 35}
             />
           ))}

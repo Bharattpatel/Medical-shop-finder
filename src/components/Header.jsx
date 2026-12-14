@@ -1,8 +1,9 @@
-import { Heart, Home, Map, Moon, RefreshCw, Settings, Sun } from 'lucide-react'
+import { Compass, Heart, Home, Map, Moon, RefreshCw, Settings, Sun } from 'lucide-react'
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'map', label: 'Map', icon: Map },
+  { id: 'compass', label: 'Compass', icon: Compass },
   { id: 'favorites', label: 'Favorites', icon: Heart },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]

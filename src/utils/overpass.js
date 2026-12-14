@@ -31,6 +31,14 @@ function buildAddress(tags = {}) {
   return parts.length > 0 ? parts.join(', ') : null
 }
 
+function resolveCategory(tags = {}) {
+  if (tags.amenity === 'hospital' || tags.healthcare === 'hospital') return 'Hospital'
+  if (tags.amenity === 'clinic' || tags.healthcare === 'clinic') return 'Clinic'
+  if (tags.amenity === 'pharmacy') return 'Pharmacy'
+  if (tags.shop === 'chemist') return 'Chemist'
+  return 'Pharmacy'
+}
+
 export function normalizeOsmElement(el, centerLat, centerLng) {
   if (!el || !el.type || el.id === undefined) return null
 
@@ -57,12 +65,7 @@ export function normalizeOsmElement(el, centerLat, centerLng) {
   const openingHours = tags.opening_hours || null
   const address = buildAddress(tags)
   const website = tags.website || tags['contact:website'] || null
-  const category =
-    tags.amenity === 'pharmacy'
-      ? 'Pharmacy'
-      : tags.shop === 'chemist'
-        ? 'Chemist'
-        : 'Pharmacy'
+  const category = resolveCategory(tags)
 
   const distanceKm = haversineDistanceKm(centerLat, centerLng, lat, lng)
 
@@ -100,7 +103,17 @@ export function processOverpassElements(elements, centerLat, centerLng, radiusKm
   return Array.from(deduped.values()).sort((a, b) => a.distanceKm - b.distanceKm)
 }
 
-function buildOverpassQuery(lat, lng, radiusMeters) {
+function buildOverpassQuery(lat, lng, radiusMeters, categoryMode = 'pharmacy') {
+  if (categoryMode === 'hospital') {
+    return `[out:json][timeout:25];
+(
+  nwr["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
+  nwr["healthcare"="hospital"](around:${radiusMeters},${lat},${lng});
+  nwr["amenity"="clinic"](around:${radiusMeters},${lat},${lng});
+);
+out center tags;`
+  }
+
   return `[out:json][timeout:25];
 (
   nwr["amenity"="pharmacy"](around:${radiusMeters},${lat},${lng});
@@ -109,13 +122,14 @@ function buildOverpassQuery(lat, lng, radiusMeters) {
 out center tags;`
 }
 
-function findReusableCacheEntry(lat, lng, radiusKm) {
+function findReusableCacheEntry(lat, lng, radiusKm, categoryMode) {
   const now = Date.now()
   for (const [key, entry] of queryCache.entries()) {
     if (now - entry.timestamp > CACHE_TTL_MS) {
       queryCache.delete(key)
       continue
     }
+    if (entry.categoryMode !== categoryMode) continue
     const dist = haversineDistanceKm(lat, lng, entry.lat, entry.lng)
     if (dist <= CACHE_MATCH_DISTANCE_KM && entry.maxRadiusKm >= radiusKm) {
       return entry
@@ -206,36 +220,37 @@ export function clearOverpassCache() {
   queryCache.clear()
 }
 
-export async function fetchNearbyPharmacies({
+export async function fetchNearbyPlaces({
   lat,
   lng,
   radiusKm = DEFAULT_RADIUS_KM,
+  categoryMode = 'pharmacy',
   forceRefresh = false,
   signal,
 }) {
   if (!forceRefresh) {
-    const cached = findReusableCacheEntry(lat, lng, radiusKm)
+    const cached = findReusableCacheEntry(lat, lng, radiusKm, categoryMode)
     if (cached) {
       return {
-        pharmacies: processOverpassElements(cached.elements, lat, lng, radiusKm),
+        places: processOverpassElements(cached.elements, lat, lng, radiusKm),
         fromCache: true,
         fetchedAt: cached.timestamp,
       }
     }
   }
 
-  const requestKey = `${lat.toFixed(4)},${lng.toFixed(4)}:${radiusKm}`
+  const requestKey = `${lat.toFixed(4)},${lng.toFixed(4)}:${categoryMode}:${radiusKm}`
   if (!forceRefresh && inFlightRequests.has(requestKey)) {
     const elements = await inFlightRequests.get(requestKey)
     return {
-      pharmacies: processOverpassElements(elements, lat, lng, radiusKm),
+      places: processOverpassElements(elements, lat, lng, radiusKm),
       fromCache: false,
       fetchedAt: Date.now(),
     }
   }
 
   const radiusMeters = Math.round(radiusKm * 1000)
-  const query = buildOverpassQuery(lat, lng, radiusMeters)
+  const query = buildOverpassQuery(lat, lng, radiusMeters, categoryMode)
 
   const fetchPromise = (async () => {
     let lastError = null
@@ -257,21 +272,40 @@ export async function fetchNearbyPharmacies({
   try {
     const elements = await fetchPromise
     const now = Date.now()
-    const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}:${radiusKm}`
+    const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}:${categoryMode}:${radiusKm}`
     queryCache.set(cacheKey, {
       lat,
       lng,
+      categoryMode,
       maxRadiusKm: radiusKm,
       elements,
       timestamp: now,
     })
 
     return {
-      pharmacies: processOverpassElements(elements, lat, lng, radiusKm),
+      places: processOverpassElements(elements, lat, lng, radiusKm),
       fromCache: false,
       fetchedAt: now,
     }
   } finally {
     inFlightRequests.delete(requestKey)
+  }
+}
+
+export async function fetchNearbyPharmacies(options) {
+  const result = await fetchNearbyPlaces({ ...options, categoryMode: 'pharmacy' })
+  return {
+    pharmacies: result.places,
+    fromCache: result.fromCache,
+    fetchedAt: result.fetchedAt,
+  }
+}
+
+export async function fetchNearbyHospitals(options) {
+  const result = await fetchNearbyPlaces({ ...options, categoryMode: 'hospital' })
+  return {
+    hospitals: result.places,
+    fromCache: result.fromCache,
+    fetchedAt: result.fetchedAt,
   }
 }

@@ -1,8 +1,9 @@
-import { Heart, Home, Map, Settings } from 'lucide-react'
+import { Compass, Heart, Home, Map, Settings } from 'lucide-react'
 
 const ITEMS = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'map', label: 'Map', icon: Map },
+  { id: 'compass', label: 'Compass', icon: Compass },
   { id: 'favorites', label: 'Favorites', icon: Heart },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -13,7 +14,7 @@ export function BottomNav({ activeTab, onSelectTab, favoritesCount }) {
       aria-label="Mobile navigation"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-[#09172e]/95"
     >
-      <div className="mx-auto grid max-w-md grid-cols-4 px-2 py-1.5">
+      <div className="mx-auto grid max-w-md grid-cols-5 px-1 py-1.5">
         {ITEMS.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id
           return (

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  calculateBearingDegrees,
   formatApproxDistance,
+  getCardinalDirection,
   getGoogleMapsDirectionsUrl,
   haversineDistanceKm,
 } from '../src/utils/distance.js'
@@ -112,4 +114,38 @@ test('normalizeOsmElement & processOverpassElements handle nodes, ways, relation
 
   const missingCoords = normalizeOsmElement({ type: 'way', id: 999, tags: {} }, centerLat, centerLng)
   assert.equal(missingCoords, null)
+
+  const hospitalEl = normalizeOsmElement(
+    {
+      type: 'way',
+      id: 505,
+      center: { lat: 12.98, lon: 77.6 },
+      tags: { amenity: 'hospital', name: 'City General Hospital' },
+    },
+    centerLat,
+    centerLng,
+  )
+  assert.equal(hospitalEl.category, 'Hospital')
+})
+
+test('calculateBearingDegrees and getCardinalDirection compute compass headings', () => {
+  // Due North (0° / N)
+  const north = calculateBearingDegrees(12.0, 77.0, 13.0, 77.0)
+  assert.ok(north < 1 || north > 359)
+  assert.equal(getCardinalDirection(north).short, 'N')
+
+  // Due East (~90° / E)
+  const east = calculateBearingDegrees(0, 0, 0, 1)
+  assert.ok(Math.abs(east - 90) < 0.5)
+  assert.equal(getCardinalDirection(east).short, 'E')
+
+  // Due South (~180° / S)
+  const south = calculateBearingDegrees(13.0, 77.0, 12.0, 77.0)
+  assert.ok(Math.abs(south - 180) < 0.5)
+  assert.equal(getCardinalDirection(south).short, 'S')
+
+  // Due West (~270° / W)
+  const west = calculateBearingDegrees(0, 1, 0, 0)
+  assert.ok(Math.abs(west - 270) < 0.5)
+  assert.equal(getCardinalDirection(west).short, 'W')
 })
