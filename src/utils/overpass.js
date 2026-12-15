@@ -15,11 +15,12 @@ const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search'
 const CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes brief cache for fair-use
 const REGION_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000
 const CACHE_MATCH_DISTANCE_KM = 0.15 // Reuse cache if user moved <= 150m
-const REQUEST_TIMEOUT_MS = 32000
+const REQUEST_TIMEOUT_MS = 20000
 
 const queryCache = new Map()
 const regionSearchCache = new Map()
 const inFlightRequests = new Map()
+const temporarilySkippedEndpoints = new Set()
 
 function buildAddress(tags = {}) {
   if (tags['addr:full']) {
@@ -169,12 +170,30 @@ ${clauses}
 out center tags;`
 }
 
-function buildOverpassRegionQuery(region, categoryMode = 'all', { forceNodesOnly = false } = {}) {
+function buildOverpassRegionQuery(
+  region,
+  categoryMode = 'all',
+  { aroundRadiusKm = null } = {},
+) {
+  if (typeof aroundRadiusKm === 'number') {
+    const clauses = buildTagClauses(
+      `(around:${Math.round(aroundRadiusKm * 1000)},${region.lat},${region.lng})`,
+      categoryMode,
+      { compact: false, elementType: 'nwr' },
+    )
+    return `[out:json][timeout:16];
+(
+${clauses}
+);
+out center tags ${REGION_RESULT_LIMIT};`
+  }
+
   if (Array.isArray(region.boundingbox) && region.boundingbox.length === 4) {
     const [south, north, west, east] = region.boundingbox
     const isStateScale =
-      forceNodesOnly ||
-      ['state', 'province', 'region', 'country', 'administrative'].includes(region.addressType) ||
+      ['state', 'territory', 'province', 'region', 'country', 'administrative'].includes(
+        region.addressType,
+      ) ||
       Math.abs(north - south) > 0.35 ||
       Math.abs(east - west) > 0.35
     const bboxExpr = `(${south},${west},${north},${east})`
@@ -182,7 +201,7 @@ function buildOverpassRegionQuery(region, categoryMode = 'all', { forceNodesOnly
       compact: isStateScale,
       elementType: isStateScale ? 'node' : 'nwr',
     })
-    return `[out:json][timeout:25];
+    return `[out:json][timeout:16];
 (
 ${clauses}
 );
@@ -227,6 +246,11 @@ function findReusableCacheEntry(lat, lng, radiusKm, categoryMode) {
   return null
 }
 
+function extractXmlRemark(xmlText) {
+  const match = /<remark>([\s\S]*?)<\/remark>/i.exec(xmlText)
+  return match ? match[1].trim() : null
+}
+
 async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
   const controller = new AbortController()
   let timedOut = false
@@ -253,13 +277,14 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     })
 
     if (response.status === 429) {
+      temporarilySkippedEndpoints.add(endpoint)
       const err = new Error('Overpass API rate limit reached. Please wait a moment and try again.')
       err.code = 'RATE_LIMIT'
       throw err
     }
 
     if (response.status === 504 || response.status === 408) {
-      const err = new Error('Overpass API request timed out. Try a smaller area or retry shortly.')
+      const err = new Error('Overpass API timed out for this broad area. Trying a narrower query or retry shortly.')
       err.code = 'TIMEOUT'
       throw err
     }
@@ -271,7 +296,14 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     const text = await response.text()
     const trimmed = text.trim()
     if (!trimmed || trimmed.startsWith('<')) {
-      throw new Error('Overpass API mirror returned an XML/HTML error response.')
+      if (endpoint.includes('kumi.systems')) {
+        temporarilySkippedEndpoints.add(endpoint)
+      }
+      const remark = extractXmlRemark(trimmed)
+      throw new Error(
+        remark ||
+          'Public Overpass API server is temporarily busy. Please try again or search a specific city.',
+      )
     }
 
     let data
@@ -282,6 +314,9 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     }
 
     if (data?.error) {
+      if (/permanently banned|access denied/i.test(data.error)) {
+        temporarilySkippedEndpoints.add(endpoint)
+      }
       throw new Error(`Overpass API error: ${data.error}`)
     }
 
@@ -292,7 +327,7 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
     return data.elements
   } catch (error) {
     if (error?.name === 'AbortError' && timedOut) {
-      const timeoutErr = new Error('Overpass API request timed out after 24 seconds.')
+      const timeoutErr = new Error('Overpass API request timed out after 32 seconds.')
       timeoutErr.code = 'TIMEOUT'
       throw timeoutErr
     }
@@ -306,8 +341,11 @@ async function fetchFromOverpassEndpoint(endpoint, query, externalSignal) {
 }
 
 async function runOverpassWithFallback(query, signal) {
+  const candidates = OVERPASS_ENDPOINTS.filter((ep) => !temporarilySkippedEndpoints.has(ep))
+  const ordered = candidates.length > 0 ? candidates : OVERPASS_ENDPOINTS
+
   let lastError = null
-  for (const endpoint of OVERPASS_ENDPOINTS) {
+  for (const endpoint of ordered) {
     try {
       return await fetchFromOverpassEndpoint(endpoint, query, signal)
     } catch (err) {
@@ -455,44 +493,51 @@ export async function fetchPlacesByRegion({
         fromCache: true,
         fetchedAt: cached.timestamp,
         capped: cached.elements.length >= REGION_RESULT_LIMIT,
+        fallbackRadiusKm: cached.fallbackRadiusKm || null,
       }
     }
   }
 
   if (!forceRefresh && inFlightRequests.has(cacheKey)) {
-    const elements = await inFlightRequests.get(cacheKey)
+    const result = await inFlightRequests.get(cacheKey)
     return {
-      places: processOverpassElements(elements, refLat, refLng, null),
+      places: processOverpassElements(result.elements, refLat, refLng, null),
       fromCache: false,
       fetchedAt: Date.now(),
-      capped: elements.length >= REGION_RESULT_LIMIT,
+      capped: result.elements.length >= REGION_RESULT_LIMIT,
+      fallbackRadiusKm: result.fallbackRadiusKm || null,
     }
   }
 
-  const query = buildOverpassRegionQuery(region, categoryMode)
   const fetchPromise = (async () => {
+    const primaryQuery = buildOverpassRegionQuery(region, categoryMode)
     try {
-      return await runOverpassWithFallback(query, signal)
-    } catch (err) {
-      if (err?.name === 'AbortError') throw err
-      const fallbackQuery = buildOverpassRegionQuery(region, categoryMode, {
-        forceNodesOnly: true,
-      })
-      if (fallbackQuery !== query) {
-        return await runOverpassWithFallback(fallbackQuery, signal)
+      const elements = await runOverpassWithFallback(primaryQuery, signal)
+      if (elements.length > 0) {
+        return { elements, fallbackRadiusKm: null }
       }
-      throw err
+    } catch (firstErr) {
+      if (firstErr?.name === 'AbortError') throw firstErr
     }
+
+    // Fast fallback around state's capital / hub city when statewide bbox times out or is empty
+    const fallbackQuery = buildOverpassRegionQuery(region, categoryMode, {
+      aroundRadiusKm: 25,
+    })
+    const elements = await runOverpassWithFallback(fallbackQuery, signal)
+    return { elements, fallbackRadiusKm: 25 }
   })()
+
   inFlightRequests.set(cacheKey, fetchPromise)
 
   try {
-    const elements = await fetchPromise
+    const { elements, fallbackRadiusKm } = await fetchPromise
     const now = Date.now()
     queryCache.set(cacheKey, {
       kind: 'region',
       categoryMode,
       elements,
+      fallbackRadiusKm,
       timestamp: now,
     })
 
@@ -501,6 +546,7 @@ export async function fetchPlacesByRegion({
       fromCache: false,
       fetchedAt: now,
       capped: elements.length >= REGION_RESULT_LIMIT,
+      fallbackRadiusKm,
     }
   } finally {
     inFlightRequests.delete(cacheKey)

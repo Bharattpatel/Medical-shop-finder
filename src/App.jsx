@@ -7,6 +7,7 @@ import { HomeView } from './components/HomeView.jsx'
 import { PharmacyMap } from './components/PharmacyMap.jsx'
 import { SettingsView } from './components/SettingsView.jsx'
 import { useGeolocation } from './hooks/useGeolocation.js'
+import { toStateRegionObject } from './data/indianStates.js'
 import {
   clearOverpassCache,
   fetchNearbyPlaces,
@@ -50,6 +51,7 @@ export default function App() {
 
   const [pharmacies, setPharmacies] = useState([])
   const [resultsCapped, setResultsCapped] = useState(false)
+  const [fallbackRadiusKm, setFallbackRadiusKm] = useState(null)
   const [loadingPharmacies, setLoadingPharmacies] = useState(false)
   const [apiError, setApiError] = useState(null)
   const [fromCache, setFromCache] = useState(false)
@@ -179,6 +181,7 @@ export default function App() {
           if (!active) return
           setPharmacies(result.places)
           setResultsCapped(Boolean(result.capped))
+          setFallbackRadiusKm(result.fallbackRadiusKm || null)
           setFromCache(result.fromCache)
         } else {
           const result = await fetchNearbyPlaces({
@@ -192,6 +195,7 @@ export default function App() {
           if (!active) return
           setPharmacies(result.places)
           setResultsCapped(false)
+          setFallbackRadiusKm(null)
           setFromCache(result.fromCache)
         }
       } catch (err) {
@@ -232,6 +236,18 @@ export default function App() {
     async (rawQuery) => {
       const q = (rawQuery || '').trim()
       if (q.length < 2) return
+
+      // Instant selection for all 36 Indian States & Union Territories without Nominatim delay
+      const cleanedStateName = q.replace(/,\s*india$/i, '').trim()
+      const presetRegion = toStateRegionObject(cleanedStateName)
+      if (presetRegion) {
+        setRegionMatches([presetRegion])
+        setRegionSearchError(null)
+        setSelectedRegion(presetRegion)
+        setSelectedPharmacyId(null)
+        showToast(`Loaded ${presetRegion.shortName}`)
+        return
+      }
 
       if (regionSearchAbortRef.current) {
         regionSearchAbortRef.current.abort()
@@ -425,6 +441,7 @@ export default function App() {
             onSearchRegion={handleSearchRegion}
             onSelectRegion={handleSelectRegion}
             resultsCapped={resultsCapped}
+            fallbackRadiusKm={fallbackRadiusKm}
             searchQuery={searchQuery}
             onChangeSearchQuery={setSearchQuery}
             filterOpenNow={filterOpenNow}

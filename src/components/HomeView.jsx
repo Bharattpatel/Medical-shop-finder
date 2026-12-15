@@ -90,6 +90,7 @@ export function HomeView({
   onSearchRegion,
   onSelectRegion,
   resultsCapped,
+  fallbackRadiusKm,
   searchQuery,
   onChangeSearchQuery,
   filterOpenNow,
@@ -676,18 +677,36 @@ export function HomeView({
         )}
       </section>
 
-      {/* Capped state notice */}
-      {searchMode === 'region' && resultsCapped && !loadingPharmacies && selectedRegion && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
-          <span>
-            Showing the first {REGION_RESULT_LIMIT} mapped facilities in{' '}
-            <strong>{selectedRegion.shortName}</strong> to keep Overpass API fast. To inspect every
-            local shop in one town, search a specific city or district (e.g.{' '}
-            <em>&ldquo;Ahmedabad, Gujarat&rdquo;</em>).
-          </span>
-        </div>
-      )}
+      {/* Capped / fallback state notice */}
+      {searchMode === 'region' &&
+        (resultsCapped || fallbackRadiusKm) &&
+        !loadingPharmacies &&
+        selectedRegion && (
+          <div className="flex items-start gap-2.5 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+            <span>
+              {fallbackRadiusKm ? (
+                <>
+                  Statewide Overpass mirror was busy — showing mapped facilities within{' '}
+                  <strong>{fallbackRadiusKm} km</strong> of{' '}
+                  <strong>
+                    {selectedRegion.hubCity
+                      ? `${selectedRegion.hubCity}, ${selectedRegion.shortName}`
+                      : selectedRegion.shortName}
+                  </strong>
+                  . Search any other city or district above for exact local results.
+                </>
+              ) : (
+                <>
+                  Showing the first {REGION_RESULT_LIMIT} mapped facilities in{' '}
+                  <strong>{selectedRegion.shortName}</strong> to keep Overpass API fast. To inspect
+                  every local shop in one town, search a specific city or district (e.g.{' '}
+                  <em>&ldquo;Ahmedabad, Gujarat&rdquo;</em>).
+                </>
+              )}
+            </span>
+          </div>
+        )}
 
       {/* Overpass API error */}
       {apiError && (
