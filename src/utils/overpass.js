@@ -7,7 +7,6 @@ export const REGION_RESULT_LIMIT = 250
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
 ]
 
 const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search'
@@ -15,7 +14,7 @@ const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search'
 const CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes brief cache for fair-use
 const REGION_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000
 const CACHE_MATCH_DISTANCE_KM = 0.15 // Reuse cache if user moved <= 150m
-const REQUEST_TIMEOUT_MS = 20000
+const REQUEST_TIMEOUT_MS = 18000
 
 const queryCache = new Map()
 const regionSearchCache = new Map()
@@ -161,9 +160,18 @@ function buildTagClauses(
   return pharmacyClauses.join('\n')
 }
 
-function buildOverpassQuery(lat, lng, radiusMeters, categoryMode = 'pharmacy') {
-  const clauses = buildTagClauses(`(around:${radiusMeters},${lat},${lng})`, categoryMode)
-  return `[out:json][timeout:25];
+function buildOverpassQuery(
+  lat,
+  lng,
+  radiusMeters,
+  categoryMode = 'pharmacy',
+  { elementType = 'nwr', compact = false } = {},
+) {
+  const clauses = buildTagClauses(`(around:${radiusMeters},${lat},${lng})`, categoryMode, {
+    elementType,
+    compact,
+  })
+  return `[out:json][timeout:15];
 (
 ${clauses}
 );
@@ -447,7 +455,19 @@ export async function fetchNearbyPlaces({
 
   const radiusMeters = Math.round(radiusKm * 1000)
   const query = buildOverpassQuery(lat, lng, radiusMeters, categoryMode)
-  const fetchPromise = runOverpassWithFallback(query, signal)
+  const fetchPromise = (async () => {
+    try {
+      return await runOverpassWithFallback(query, signal)
+    } catch (firstErr) {
+      if (firstErr?.name === 'AbortError') throw firstErr
+      // Fast node-only fallback when full nwr (ways/relations) times out on public Overpass mirrors
+      const fastNodeQuery = buildOverpassQuery(lat, lng, radiusMeters, categoryMode, {
+        elementType: 'node',
+        compact: false,
+      })
+      return await runOverpassWithFallback(fastNodeQuery, signal)
+    }
+  })()
   inFlightRequests.set(requestKey, fetchPromise)
 
   try {
